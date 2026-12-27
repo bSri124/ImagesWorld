@@ -1,17 +1,97 @@
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
     if (request.method === 'POST' && url.pathname === '/api/generate') {
       try {
-        const { prompt, provider = 'gemini', imageBase64, mimeType } = await request.json();
+        const { prompt, provider = 'gemini', imageBase64, mimeType, strength = 0.4 } = await request.json();
         if (!prompt) {
           return Response.json({ error: 'Prompt is required' }, { status: 400 });
         }
 
         let imageDataUrl;
 
-        if (provider === 'gemini') {
+        // 1. CLOUDFLARE WORKERS AI (Built-in Free Tier - No External Key)
+        if (provider === 'cloudflare') {
+          if (!env.AI) {
+            throw new Error('Cloudflare AI binding missing. Add "ai": { "binding": "AI" } to wrangler.jsonc.');
+          }
+
+          if (!imageBase64) {
+            const cfRes = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
+              prompt,
+              steps: 4,
+            });
+            imageDataUrl = `data:image/jpeg;base64,${cfRes.image}`;
+          } else {
+            const binStr = atob(imageBase64);
+            const bytes = new Uint8Array(binStr.length);
+            for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+
+            const stream = await env.AI.run('@cf/runwayml/stable-diffusion-v1-5-img2img', {
+              prompt: `${prompt}, keep exact face, preserve identity, realistic details`,
+              image: [...bytes],
+              strength: Number(strength) || 0.4,
+              guidance: 7.5,
+            });
+
+            const resBuf = await new Response(stream).arrayBuffer();
+            imageDataUrl = `data:image/png;base64,${bytesToBase64(new Uint8Array(resBuf))}`;
+          }
+        }
+
+        // 2. HUGGING FACE INFERENCE ROUTER (Free Monthly Credits via HF_TOKEN)
+        else if (provider === 'huggingface') {
+          if (!env.HF_TOKEN) {
+            throw new Error('HF_TOKEN is missing in Cloudflare Worker Settings > Variables and Secrets.');
+          }
+
+          const modelId = imageBase64
+            ? 'black-forest-labs/FLUX.1-Kontext-dev'
+            : 'black-forest-labs/FLUX.1-schnell';
+
+          const hfUrl = new URL('https://huggingface.co');
+          hfUrl.pathname = `/hf-inference/models/${modelId}`;
+
+          const hfBody = imageBase64
+            ? {
+                inputs: imageBase64,
+                parameters: {
+                  prompt: `Edit this photo while strictly preserving the person's exact face, identity, and key details: ${prompt}`,
+                },
+              }
+            : { inputs: prompt };
+
+          const hfRes = await fetch(hfUrl.toString(), {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${env.HF_TOKEN}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(hfBody),
+          });
+
+          if (!hfRes.ok) {
+            const errText = await hfRes.text();
+            throw new Error(`Hugging Face error (${hfRes.status}): ${errText.slice(0, 140)}`);
+          }
+
+          const resBuf = await hfRes.arrayBuffer();
+          const outMime = hfRes.headers.get('content-type') || 'image/jpeg';
+          imageDataUrl = `data:${outMime};base64,${bytesToBase64(new Uint8Array(resBuf))}`;
+        }
+
+        // 3. GEMINI 2.5 FLASH IMAGE (Free Tier via Google AI Studio Key)
+        else if (provider === 'gemini') {
           if (!env.GEMINI_API_KEY) {
             throw new Error('GEMINI_API_KEY is missing in Cloudflare Worker Settings > Variables and Secrets.');
           }
@@ -40,9 +120,7 @@ export default {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               contents: [{ parts }],
-              generationConfig: {
-                responseModalities: ['IMAGE'],
-              },
+              generationConfig: { responseModalities: ['IMAGE'] },
             }),
           });
 
@@ -55,59 +133,12 @@ export default {
 
           const outMime = imagePart.inlineData.mimeType || 'image/jpeg';
           imageDataUrl = `data:${outMime};base64,${imagePart.inlineData.data}`;
-        } 
-        else if (provider === 'openai') {
-          if (!env.OPENAI_API_KEY) {
-            throw new Error('OPENAI_API_KEY is missing in Worker Settings.');
-          }
+        }
 
-          if (imageBase64) {
-            // Convert base64 to Blob for OpenAI /v1/images/edits endpoint
-            const binStr = atob(imageBase64);
-            const len = binStr.length;
-            const bytes = new Uint8Array(len);
-            for (let i = 0; i < len; i++) bytes[i] = binStr.charCodeAt(i);
-            const blob = new Blob([bytes], { type: mimeType || 'image/jpeg' });
-
-            const formData = new FormData();
-            formData.append('model', 'gpt-image-1');
-            formData.append('image', blob, 'upload.jpg');
-            formData.append(
-              'prompt',
-              `Modify this photo while strictly preserving the exact face, identity, and key details: ${prompt}`
-            );
-
-            const editUrl = new URL('https://openai.com');
-            editUrl.pathname = '/v1/images/edits';
-
-            const res = await fetch(editUrl.toString(), {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` },
-              body: formData,
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error?.message || 'OpenAI Edit API error');
-            imageDataUrl = `data:image/png;base64,${data.data[0].b64_json}`;
-          } else {
-            const genUrl = new URL('https://openai.com');
-            genUrl.pathname = '/v1/images/generations';
-
-            const res = await fetch(genUrl.toString(), {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${env.OPENAI_API_KEY}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ model: 'gpt-image-1', prompt, size: '1024x1024' }),
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error?.message || 'OpenAI API error');
-            imageDataUrl = `data:image/png;base64,${data.data[0].b64_json}`;
-          }
-        } 
+        // 4. POLLINATIONS (Free Text-to-Image Only)
         else if (provider === 'pollinations') {
           if (imageBase64) {
-            throw new Error('Pollinations does not support uploaded photos. Please switch the dropdown to Gemini 2.5 Flash or OpenAI.');
+            throw new Error('Pollinations only supports text-to-image. Switch to Cloudflare AI, Hugging Face, or Gemini to edit an uploaded photo.');
           }
           const pollUrl = new URL('https://pollinations.ai');
           pollUrl.pathname = '/prompt/' + encodeURIComponent(prompt);
@@ -117,12 +148,7 @@ export default {
           const imgRes = await fetch(pollUrl.toString());
           if (!imgRes.ok) throw new Error('Pollinations service busy. Please try again.');
           const buf = await imgRes.arrayBuffer();
-          const bytes = new Uint8Array(buf);
-          let binary = '';
-          for (let i = 0; i < bytes.byteLength; i++) {
-            binary += String.fromCharCode(bytes[i]);
-          }
-          imageDataUrl = `data:image/jpeg;base64,${btoa(binary)}`;
+          imageDataUrl = `data:image/jpeg;base64,${bytesToBase64(new Uint8Array(buf))}`;
         }
 
         return Response.json({ image: imageDataUrl });
