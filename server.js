@@ -33,6 +33,14 @@ app.post('/api/generate', async (req, res) => {
       });
       base64Image = response.data[0].b64_json;
     } 
+      / Add this branch inside your /api/generate route in server.js
+else if (provider === 'pollinations') {
+  const encodedPrompt = encodeURIComponent(prompt);
+  const imageUrl = `https://pollinations.ai{encodedPrompt}?nologo=true`;
+  const imgRes = await fetch(imageUrl);
+  const arrayBuffer = await imgRes.arrayBuffer();
+  base64Image = Buffer.from(arrayBuffer).toString('base64');
+}
     else if (provider === 'stability') {
       const formData = new FormData();
       formData.append('prompt', prompt);
