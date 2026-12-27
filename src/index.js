@@ -13,7 +13,7 @@ export default {
 
         if (provider === 'gemini') {
           if (!env.GEMINI_API_KEY) {
-            throw new Error('GEMINI_API_KEY is missing in Worker Settings > Variables and Secrets.');
+            throw new Error('GEMINI_API_KEY is missing in Cloudflare Worker Settings > Variables and Secrets.');
           }
           const geminiUrl = 'https://googleapis.com' + env.GEMINI_API_KEY;
           const res = await fetch(geminiUrl, {
@@ -86,7 +86,6 @@ export default {
       }
     }
 
-    // Serve static files from public/ (requires assets binding in wrangler.jsonc)
     return env.ASSETS.fetch(request);
   },
 };
