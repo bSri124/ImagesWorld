@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-AI Stateless Image Generator</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; max-width: 540px; margin: 24px auto; padding: 0 16px; background: #121212; color: #f5f5f5; }
+    h2 { font-size: 1.3rem; margin-bottom: 16px; }
+    form { display: flex; flex-direction: column; gap: 12px; }
+    select, input, button { width: 100%; padding: 14px; font-size: 16px; border-radius: 8px; border: 1px solid #333; background: #1e1e1e; color: #fff; }
+    button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.6; }
+    #output { margin-top: 20px; text-align: center; }
+    img { width: 100%; border-radius: 10px; display: block; }
+    .download-btn { display: inline-block; margin-top: 12px; padding: 12px 20px; background: #22c55e; color: #000; text-decoration: none; border-radius: 8px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h2>Incognito Multi-AI Image Generator</h2>
+  <form id="form" autocomplete="off">
+    <select id="provider" aria-label="AI Provider">
+      <option value="gemini" selected>Gemini (Default)</option>
+      <option value="pollinations">Pollinations (Free / No Key)</option>
+      <option value="openai">OpenAI (GPT Image)</option>
+      <option value="stability">Stability AI</option>
+    </select>
+    <input type="text" id="prompt" placeholder="Describe an image..." required />
+    <button type="submit" id="btn">Generate</button>
+  </form>
+  <div id="output"></div>
+
+  <script>
+    const form = document.getElementById('form');
+    const providerSelect = document.getElementById('provider');
+    const output = document.getElementById('output');
+    const btn = document.getElementById('btn');
+
+    window.addEventListener('pageshow', () => {
+      providerSelect.value = 'gemini';
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const promptInput = document.getElementById('prompt');
+      const prompt = promptInput.value;
+      const provider = providerSelect.value;
+
+      promptInput.value = '';
+      providerSelect.value = 'gemini';
+      btn.disabled = true;
+      output.innerHTML = '<p>Generating image (may take 5-15 seconds)...</p>';
+
+      try {
+        const res = await fetch('/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt, provider })
+        });
+        const data = await res.json();
+
+        if (data.image) {
+          output.innerHTML = `
+            <img src="${data.image}" alt="Generated result" />
+            <a class="download-btn" href="${data.image}" download="ai-image.jpg">Download Image</a>
+          `;
+        } else {
+          output.innerHTML = `<p style="color: #f87171;">${data.error}</p>`;
+        }
+      } catch (err) {
+        output.innerHTML = '<p style="color: #f87171;">Error: ' + err.message + '</p>';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
