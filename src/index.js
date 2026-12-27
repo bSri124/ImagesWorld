@@ -15,8 +15,11 @@ export default {
           if (!env.GEMINI_API_KEY) {
             throw new Error('GEMINI_API_KEY is missing in Cloudflare Worker Settings > Variables and Secrets.');
           }
-          const geminiUrl = 'https://googleapis.com' + env.GEMINI_API_KEY;
-          const res = await fetch(geminiUrl, {
+          const geminiUrl = new URL('https://googleapis.com');
+          geminiUrl.pathname = '/v1beta/models/imagen-3.0-generate-002:predict';
+          geminiUrl.searchParams.set('key', env.GEMINI_API_KEY);
+
+          const res = await fetch(geminiUrl.toString(), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -30,11 +33,13 @@ export default {
           imageDataUrl = `data:image/jpeg;base64,${b64}`;
         } 
         else if (provider === 'pollinations') {
-          const encoded = encodeURIComponent(prompt);
-          const seed = Math.floor(Math.random() * 1000000);
-          const pollUrl = 'https://pollinations.ai' + encoded + '?nologo=true&seed=' + seed;
-          const imgRes = await fetch(pollUrl);
-          if (!imgRes.ok) throw new Error('Pollinations service busy. Try again.');
+          const pollUrl = new URL('https://pollinations.ai');
+          pollUrl.pathname = '/prompt/' + encodeURIComponent(prompt);
+          pollUrl.searchParams.set('nologo', 'true');
+          pollUrl.searchParams.set('seed', Math.floor(Math.random() * 1000000).toString());
+
+          const imgRes = await fetch(pollUrl.toString());
+          if (!imgRes.ok) throw new Error('Pollinations service busy. Please try again.');
           const buf = await imgRes.arrayBuffer();
           const bytes = new Uint8Array(buf);
           let binary = '';
@@ -47,7 +52,10 @@ export default {
           if (!env.OPENAI_API_KEY) {
             throw new Error('OPENAI_API_KEY is missing in Worker Settings.');
           }
-          const res = await fetch('https://openai.com', {
+          const openaiUrl = new URL('https://openai.com');
+          openaiUrl.pathname = '/v1/images/generations';
+
+          const res = await fetch(openaiUrl.toString(), {
             method: 'POST',
             headers: {
               Authorization: `Bearer ${env.OPENAI_API_KEY}`,
@@ -63,11 +71,14 @@ export default {
           if (!env.STABILITY_API_KEY) {
             throw new Error('STABILITY_API_KEY is missing in Worker Settings.');
           }
+          const stabilityUrl = new URL('https://stability.ai');
+          stabilityUrl.pathname = '/v2beta/stable-image/generate/core';
+
           const formData = new FormData();
           formData.append('prompt', prompt);
           formData.append('output_format', 'jpeg');
 
-          const res = await fetch('https://stability.ai', {
+          const res = await fetch(stabilityUrl.toString(), {
             method: 'POST',
             headers: {
               Authorization: `Bearer ${env.STABILITY_API_KEY}`,
