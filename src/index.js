@@ -20,34 +20,46 @@ export default {
 
         let imageDataUrl;
 
-        // 1. CLOUDFLARE WORKERS AI (Built-in Free Tier - No External Key)
+        // 1. CLOUDFLARE WORKERS AI (FLUX.2 Klein 4B - Free Tier Text & Photo Editing)
         if (provider === 'cloudflare') {
           if (!env.AI) {
             throw new Error('Cloudflare AI binding missing. Add "ai": { "binding": "AI" } to wrangler.jsonc.');
           }
 
+          const form = new FormData();
+          form.append('steps', '4');
+
           if (!imageBase64) {
-            const cfRes = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
-              prompt,
-              steps: 4,
-            });
-            imageDataUrl = `data:image/jpeg;base64,${cfRes.image}`;
+            form.append('prompt', prompt);
           } else {
+            // Convert base64 upload into a File/Blob for FLUX.2 Klein image editing
             const binStr = atob(imageBase64);
             const bytes = new Uint8Array(binStr.length);
             for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+            const imageBlob = new Blob([bytes], { type: mimeType || 'image/jpeg' });
 
-            const stream = await env.AI.run('@cf/runwayml/stable-diffusion-v1-5-img2img', {
-              prompt: `${prompt}, keep exact face, preserve identity, realistic details`,
-              image: [...bytes],
-              strength: Number(strength) || 0.4,
-              guidance: 7.5,
-            });
-
-            const resBuf = await new Response(stream).arrayBuffer();
-            imageDataUrl = `data:image/png;base64,${bytesToBase64(new Uint8Array(resBuf))}`;
+            form.append(
+              'prompt',
+              `Edit this exact image while strictly preserving the person's exact facial features, identity, and key details: ${prompt}`
+            );
+            form.append('input_image_0', imageBlob, 'input.jpg');
           }
+
+          // Serialize FormData into a Request so Workers AI receives proper multipart headers
+          const formReq = new Request('http://localhost', { method: 'POST', body: form });
+          const cfRes = await env.AI.run('@cf/black-forest-labs/flux-2-klein-4b', {
+            multipart: {
+              body: formReq.body,
+              contentType: formReq.headers.get('content-type'),
+            },
+          });
+
+          if (!cfRes || !cfRes.image) {
+            throw new Error('Cloudflare FLUX.2 did not return an image. Try again.');
+          }
+          imageDataUrl = `data:image/jpeg;base64,${cfRes.image}`;
         }
+
 
         // 2. HUGGING FACE INFERENCE ROUTER (Free Monthly Credits via HF_TOKEN)
         else if (provider === 'huggingface') {
