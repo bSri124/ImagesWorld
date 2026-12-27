@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Multi-AI Stateless Image Generator</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+    form { display: flex; gap: 8px; flex-wrap: wrap; }
+    select, input, button { padding: 10px; font-size: 16px; }
+    input { flex: 1; min-width: 220px; }
+    img { max-width: 100%; margin-top: 20px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h2>Incognito Multi-AI Image Generator</h2>
+  <form id="form" autocomplete="off">
+    <select id="provider" aria-label="AI Provider">
+      <option value="gemini" selected>Gemini (Default)</option>
+      <option value="openai">OpenAI (GPT Image)</option>
+      <option value="stability">Stability AI</option>
+    </select>
+    <input type="text" id="prompt" placeholder="Describe an image..." required />
+    <button type="submit">Generate</button>
+  </form>
+  <div id="output"></div>
+
+  <script>
+    const form = document.getElementById('form');
+    const providerSelect = document.getElementById('provider');
+    const output = document.getElementById('output');
+
+    // Force Gemini default on every page reload
+    window.addEventListener('pageshow', () => {
+      providerSelect.value = 'gemini';
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const promptInput = document.getElementById('prompt');
+      const prompt = promptInput.value;
+      const provider = providerSelect.value;
+
+      promptInput.value = '';
+      providerSelect.value = 'gemini'; // Reset dropdown back to Gemini for next turn
+      output.innerHTML = `<p>Generating with ${provider.toUpperCase()}...</p>`;
+
+      const res = await fetch('/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, provider })
+      });
+
+      const data = await res.json();
+      output.innerHTML = data.image
+        ? `<img src="${data.image}" alt="Generated result" />`
+        : `<p style="color: red;">${data.error}</p>`;
+    });
+  </script>
+</body>
+</html>
